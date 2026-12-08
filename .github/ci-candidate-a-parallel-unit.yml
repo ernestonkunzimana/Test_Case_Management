@@ -1,0 +1,32 @@
+name: CI candidate A (Parallet Unit + shared cache )
+
+on:
+  workflow_dispatch:
+    inputs:
+      benchmark_run:
+        description: "benchmark iteration "
+        require: false
+        default: run-1
+        type: string
+  concurrency:
+    group: ci-cand-a-${{ github.ref }}
+    cancel-in-progress: true
+
+  env:
+    CI:
+      NODE_OPTIONS: "--max-old-space-size=2048"
+      JWT_SECRET: ci-test-secret-minimun-32-characters-long!!
+      JIRA_VAULT_SECRET: ci-jira-vault-secret-long-enough-for-test-123
+  jobs:
+    candidate-a:
+      name: Candidate A
+      runs-on: ubuntu-latest
+      timeout-minutes: 25
+      steps:
+        - uses: actions/checkout@v6
+        - uses: ./.github/actions/run-ci-stages
+          with:
+            mode: all
+            unit-concurrency: "4"
+            benchark-run: ${{ input.benchmark_run }}
+            summary-title: "Candidate A - Parallet Unit"

@@ -1,0 +1,166 @@
+name: Run CI Stages
+description: Shared Node setup, artifact bundle transfer, selective/split stage execution, and benchmark telemetry.
+
+inputs:
+  mode:
+    description: "Execution preset: all, selective, job1, job2, or job3"
+    default: "all"
+    required: false
+  metrics-dir:
+    description: "Directory where stage timing and memory metrics are stored"
+    default: "/tmp/ci-metrics"
+    required: false
+  unit-concurrency:
+    description: "Worker concurrency for node --test unit suite"
+    default: "1"
+    required: false
+  diff-ref:
+    description: "Git ref to diff HEAD against in selective mode"
+    default: "HEAD~1"
+    required: false
+  force-all:
+    description: "Force all layers in selective mode"
+    default: "false"
+    required: false
+  download-bundle:
+    description: "Artifact bundle name to download and extract before running stages"
+    default: ""
+    required: false
+  upload-bundle:
+    description: "Artifact bundle name to tar and upload after stages"
+    default: ""
+    required: false
+  benchmark-run:
+    description: "Benchmark iteration label shown in summary"
+    default: "run-1"
+    required: false
+  summary-title:
+    description: "Summary heading; when empty, summary step is skipped"
+    default: ""
+    required: false
+
+runs:
+  using: "composite"
+  steps:
+    - if: inputs.download-bundle == ''
+      uses: actions/setup-node@v6
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: |
+          backend/package-lock.json
+          frontendnext/package-lock.json
+
+    - if: inputs.download-bundle != ''
+      uses: actions/setup-node@v6
+      with:
+        node-version: "22"
+
+    - if: inputs.download-bundle != ''
+      uses: actions/download-artifact@v8
+      with:
+        name: "${{ inputs.download-bundle }}"
+
+    - if: inputs.download-bundle != ''
+      shell: bash
+      run: tar -xf "${{ inputs.download-bundle }}.tar" && rm -f "${{ inputs.download-bundle }}.tar"
+
+    - if: inputs.download-bundle == ''
+      shell: bash
+      run: node .github/scripts/ci-helper.mjs init "${{ inputs.metrics-dir }}"
+
+    - id: plan
+      shell: bash
+      env:
+        DIFF_REF: "${{ inputs.diff-ref }}"
+        FORCE_ALL: "${{ inputs.force-all }}"
+      run: node .github/scripts/ci-helper.mjs plan "${{ inputs.metrics-dir }}" "${{ inputs.mode }}"
+
+    - if: steps.plan.outputs.need_frontend == 'true'
+      shell: bash
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" fe_install frontendnext "npm ci --no-audit --no-fund"
+
+    - if: steps.plan.outputs.run_lint == 'true'
+      shell: bash
+      env:
+        CI_STAGE_TIMEOUT_MIN: "3"
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" s1_lint frontendnext "npm run lint:ci"
+
+    - if: steps.plan.outputs.run_typecheck == 'true'
+      shell: bash
+      env:
+        CI_STAGE_TIMEOUT_MIN: "3"
+        NEXT_PUBLIC_API_BASE: "http://localhost:5000"
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" s2_type frontendnext "npx next typegen && npx tsc --noEmit"
+
+    - if: steps.plan.outputs.need_backend == 'true'
+      shell: bash
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" be_install backend "npm ci --no-audit --no-fund"
+
+    - if: steps.plan.outputs.run_unit == 'true'
+      shell: bash
+      env:
+        CI_STAGE_TIMEOUT_MIN: "5"
+        NODE_ENV: "test"
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" s3_unit backend "node --test --test-concurrency=${{ inputs.unit-concurrency }} --test-skip-pattern=live test/*.test.js"
+
+    - if: steps.plan.outputs.run_integration == 'true'
+      shell: bash
+      env:
+        CI_STAGE_TIMEOUT_MIN: "8"
+        NODE_ENV: "test"
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" s4_int backend "npm run test:integration"
+
+    - if: always() && steps.plan.outputs.run_integration == 'true'
+      shell: bash
+      run: |
+        node .github/scripts/ci-helper.mjs disk "${{ inputs.metrics-dir }}" disk_after_integration
+        rm -rf /tmp/mongo-mem-* backend/reports
+
+    - if: steps.plan.outputs.run_e2e == 'true'
+      shell: bash
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" pw_install frontendnext "npx playwright install --with-deps chromium"
+
+    - if: steps.plan.outputs.run_e2e == 'true'
+      shell: bash
+      env:
+        CI_STAGE_TIMEOUT_MIN: "10"
+        AUTH_LOGIN_ATTEMPT_LIMIT_MAX_PER_EMAIL: "10000"
+        AUTH_LOGIN_ATTEMPT_LIMIT_MAX_PER_IP: "10000"
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" s5_e2e frontendnext "npm run test:e2e:ci"
+
+    - if: always() && steps.plan.outputs.run_e2e == 'true'
+      shell: bash
+      run: |
+        node .github/scripts/ci-helper.mjs disk "${{ inputs.metrics-dir }}" disk_after_e2e
+        node .github/scripts/ci-helper.mjs flake "${{ inputs.metrics-dir }}" frontendnext
+        rm -rf /tmp/mongo-mem-* frontendnext/.next-e2e
+
+    - if: steps.plan.outputs.run_build == 'true'
+      shell: bash
+      env:
+        CI_STAGE_TIMEOUT_MIN: "5"
+        NEXT_PUBLIC_API_BASE: "http://localhost:5000"
+      run: node .github/scripts/ci-helper.mjs run "${{ inputs.metrics-dir }}" s6_build frontendnext "npm run build"
+
+    - if: inputs.upload-bundle != ''
+      shell: bash
+      run: |
+        paths=()
+        for p in backend/node_modules frontendnext/node_modules frontendnext/.next "${{ inputs.metrics-dir }}"; do
+          [ -e "$p" ] && paths+=("$p")
+        done
+        tar -cf "${{ inputs.upload-bundle }}.tar" "${paths[@]}"
+
+    - if: inputs.upload-bundle != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: "${{ inputs.upload-bundle }}"
+        path: "${{ inputs.upload-bundle }}.tar"
+        retention-days: 1
+
+    - if: always() && inputs.summary-title != ''
+      shell: bash
+      env:
+        BENCHMARK_RUN: "${{ inputs.benchmark-run }}"
+      run: node .github/scripts/ci-helper.mjs summary "${{ inputs.metrics-dir }}" "${{ inputs.summary-title }}" "fe_install:Frontend Install,s1_lint:Stage 1 - Lint,s2_type:Stage 2 - Type Check,be_install:Backend Install,s3_unit:Stage 3 - Unit Tests,s4_int:Stage 4 - Integration Tests,pw_install:Playwright Install,s5_e2e:Stage 5 - Playwright E2E,s6_build:Stage 6 - Production Build"

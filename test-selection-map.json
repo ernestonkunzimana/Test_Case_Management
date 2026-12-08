@@ -1,0 +1,73 @@
+{
+  "ignorePatterns": [
+    "**/*.md",
+    "docs/**",
+    "recording-extension/**"
+  ],
+  "fullRunTriggers": [
+    ".github/workflows/**",
+    "test-selection-map.json",
+    "**/package*.json",
+    "frontendnext/tsconfig.json",
+    "frontendnext/next.config.*"
+  ],
+  "graph": [
+    {
+      "paths": [
+        "backend/test/*.test.js"
+      ],
+      "layers": [
+        "unit"
+      ]
+    },
+    {
+      "paths": [
+        "backend/test/integration/**/*.js"
+      ],
+      "layers": [
+        "integration"
+      ]
+    },
+    {
+      "paths": [
+        "backend/scripts/e2eServer.js",
+        "backend/scripts/seedE2eExecution.js"
+      ],
+      "layers": [
+        "e2e"
+      ]
+    },
+    {
+      "paths": [
+        "backend/**"
+      ],
+      "layers": [
+        "unit",
+        "integration",
+        "e2e"
+      ]
+    },
+    {
+      "paths": [
+        "frontendnext/e2e/**",
+        "frontendnext/playwright.config.ts"
+      ],
+      "layers": [
+        "lint",
+        "typecheck",
+        "e2e"
+      ]
+    },
+    {
+      "paths": [
+        "frontendnext/**"
+      ],
+      "layers": [
+        "lint",
+        "typecheck",
+        "e2e",
+        "build"
+      ]
+    }
+  ]
+}
