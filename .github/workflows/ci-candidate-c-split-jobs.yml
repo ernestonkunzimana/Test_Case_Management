@@ -1,4 +1,4 @@
-name: CI Candidate B (Path-Based Selective)
+name: CI Candidate C (Split Jobs + Artifacts)
 
 on:
   workflow_dispatch:
@@ -8,19 +8,9 @@ on:
         required: false
         default: "run-1"
         type: string
-      diff_ref:
-        description: "Git ref to diff HEAD against"
-        required: false
-        default: "HEAD~1"
-        type: string
-      force_all:
-        description: "Run all layers"
-        required: false
-        default: false
-        type: boolean
 
 concurrency:
-  group: ci-cand-b-${{ github.ref }}
+  group: ci-cand-c-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -30,19 +20,43 @@ env:
   JIRA_VAULT_SECRET: ci-jira-vault-secret-long-enough-for-tests-123
 
 jobs:
-  candidate-b:
-    name: Candidate B (Selective Execution via test-selection-map.json)
+  job1-install-and-unit:
+    name: Job 1 - Install + Lint + Type Check + Unit Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/run-ci-stages
         with:
-          mode: selective
-          unit-concurrency: "4"
-          diff-ref: ${{ inputs.diff_ref }}
-          force-all: ${{ inputs.force_all }}
+          mode: job1
+          metrics-dir: .ci-metrics
+          upload-bundle: ci-job1-bundle
+
+  job2-integration-tests:
+    name: Job 2 - Download Artifact + Integration Tests
+    needs: job1-install-and-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/run-ci-stages
+        with:
+          mode: job2
+          metrics-dir: .ci-metrics
+          download-bundle: ci-job1-bundle
+          upload-bundle: ci-job2-bundle
+
+  job3-e2e-and-build:
+    name: Job 3 - Download Artifact + E2E + Production Build
+    needs: job2-integration-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/run-ci-stages
+        with:
+          mode: job3
+          metrics-dir: .ci-metrics
+          download-bundle: ci-job2-bundle
           benchmark-run: ${{ inputs.benchmark_run }}
-          summary-title: "Candidate B — Path-Based Selective Execution"
+          summary-title: "Candidate C — Split Jobs (Job 1 -> Job 2 -> Job 3 via Artifacts)"
