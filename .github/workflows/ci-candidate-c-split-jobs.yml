@@ -1,0 +1,48 @@
+name: CI Candidate B (Path-Based Selective)
+
+on:
+  workflow_dispatch:
+    inputs:
+      benchmark_run:
+        description: "Benchmark iteration (run-1..run-5)"
+        required: false
+        default: "run-1"
+        type: string
+      diff_ref:
+        description: "Git ref to diff HEAD against"
+        required: false
+        default: "HEAD~1"
+        type: string
+      force_all:
+        description: "Run all layers"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ci-cand-b-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "true"
+  NODE_OPTIONS: "--max-old-space-size=2048"
+  JWT_SECRET: ci-test-secret-minimum-32-characters-long!!
+  JIRA_VAULT_SECRET: ci-jira-vault-secret-long-enough-for-tests-123
+
+jobs:
+  candidate-b:
+    name: Candidate B (Selective Execution via test-selection-map.json)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/run-ci-stages
+        with:
+          mode: selective
+          unit-concurrency: "4"
+          diff-ref: ${{ inputs.diff_ref }}
+          force-all: ${{ inputs.force_all }}
+          benchmark-run: ${{ inputs.benchmark_run }}
+          summary-title: "Candidate B — Path-Based Selective Execution"
